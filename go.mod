@@ -6,7 +6,6 @@ require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.23.3
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources v1.2.0
-	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources/v4 v4.0.0
 	github.com/aws/aws-sdk-go-v2/config v1.32.7
 	github.com/aws/aws-sdk-go-v2/credentials v1.19.7
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.281.0
@@ -95,7 +94,7 @@ require (
 )
 
 replace (
-	google.golang.org/protobuf => google.golang.org/protobuf v1.36.11
+	google.golang.org/protobuf => google.golang.org/protobuf v1.36.12
 	k8s.io/api => k8s.io/api v0.37.4
 	k8s.io/apimachinery => k8s.io/apimachinery v0.37.4
 	k8s.io/client-go => k8s.io/client-go v0.37.4
