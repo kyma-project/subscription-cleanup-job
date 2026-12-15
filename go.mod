@@ -13,9 +13,9 @@ require (
 	github.com/sirupsen/logrus v1.9.4
 	github.com/stretchr/testify v1.12.1
 	github.com/vrischmann/envconfig v1.4.1
-	k8s.io/api v0.37.2
-	k8s.io/apimachinery v0.37.2
-	k8s.io/client-go v0.37.2
+	k8s.io/api v0.37.4
+	k8s.io/apimachinery v0.37.4
+	k8s.io/client-go v0.37.4
 )
 
 require (
@@ -93,8 +93,8 @@ require (
 
 replace (
 	google.golang.org/protobuf => google.golang.org/protobuf v1.36.11
-	k8s.io/api => k8s.io/api v0.37.2
-	k8s.io/apimachinery => k8s.io/apimachinery v0.37.2
-	k8s.io/client-go => k8s.io/client-go v0.37.2
-	k8s.io/kubectl => k8s.io/kubectl v0.37.2
+	k8s.io/api => k8s.io/api v0.37.4
+	k8s.io/apimachinery => k8s.io/apimachinery v0.37.4
+	k8s.io/client-go => k8s.io/client-go v0.37.4
+	k8s.io/kubectl => k8s.io/kubectl v0.37.4
 )
