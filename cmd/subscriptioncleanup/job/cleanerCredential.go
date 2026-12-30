@@ -139,18 +139,7 @@ func (p *credentialCleaner) releaseCredentialBindingResources(credentialBinding 
 }
 
 func (p *credentialCleaner) getBoundSecret(binding unstructured.Unstructured) (*apiv1.Secret, error) {
-	credentialBinding := gardener.CredentialsBinding{
-		Unstructured: binding,
-	}
-
-	secret, err := p.kubernetesInterface.CoreV1().
-		Secrets(credentialBinding.GetSecretRefNamespace()).
-		Get(p.context, credentialBinding.GetSecretRefName(), metav1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("getting %s/%s secret: %w", credentialBinding.GetSecretRefNamespace(),
-			credentialBinding.GetSecretRefName(), err)
-	}
-	return secret, nil
+	return getSecretReferencedByBinding(p.context, p.kubernetesInterface, binding, "credentialsRef")
 }
 
 func (p *credentialCleaner) returnCredentialBindingToThePool(credentialBindingName string) error {

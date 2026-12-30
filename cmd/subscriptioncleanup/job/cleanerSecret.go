@@ -102,17 +102,7 @@ func (p *secretBindingCleaner) releaseSecretBindingResources(secretBinding unstr
 }
 
 func (p *secretBindingCleaner) getBoundSecret(sb unstructured.Unstructured) (*apiv1.Secret, error) {
-	secretBinding := gardener.SecretBinding{
-		Unstructured: sb,
-	}
-	secret, err := p.kubernetesInterface.CoreV1().
-		Secrets(secretBinding.GetSecretRefNamespace()).
-		Get(p.context, secretBinding.GetSecretRefName(), metav1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("getting %s/%s secret: %w", secretBinding.GetSecretRefNamespace(),
-			secretBinding.GetSecretRefName(), err)
-	}
-	return secret, nil
+	return getSecretReferencedByBinding(p.context, p.kubernetesInterface, sb, "secretRef")
 }
 
 func (p *secretBindingCleaner) returnSecretBindingToThePool(secretBinding unstructured.Unstructured) error {
