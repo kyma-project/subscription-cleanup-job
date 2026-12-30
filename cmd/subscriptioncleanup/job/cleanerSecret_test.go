@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/kyma-project/kyma-environment-broker/common/gardener"
+	"github.com/kyma-project/subscription-cleanup-job/cmd/subscriptioncleanup/cloudprovider"
 	"github.com/kyma-project/subscription-cleanup-job/cmd/subscriptioncleanup/cloudprovider/mocks"
 	"github.com/kyma-project/subscription-cleanup-job/cmd/subscriptioncleanup/model"
 	"github.com/stretchr/testify/assert"
@@ -13,7 +14,10 @@ import (
 	v1 "k8s.io/api/core/v1"
 	machineryv1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -59,7 +63,7 @@ func TestCleanerJob(t *testing.T) {
 
 		mockClient := fake.NewSimpleClientset(secret)
 
-		gardenerFake := gardener.NewDynamicFakeClient(secretBinding)
+		gardenerFake := newFakeGardener(secretBinding)
 		mockSecretBindings := gardenerFake.Resource(gardener.SecretBindingResource).Namespace(namespace)
 		mockShoots := gardenerFake.Resource(gardener.ShootResource).Namespace(namespace)
 
@@ -130,7 +134,7 @@ func TestCleanerJob(t *testing.T) {
 
 		mockClient := fake.NewSimpleClientset(secret)
 
-		gardenerFake := gardener.NewDynamicFakeClient(secretBinding, shoot)
+		gardenerFake := newFakeGardener(secretBinding, shoot)
 		mockSecretBindings := gardenerFake.Resource(gardener.SecretBindingResource).Namespace(namespace)
 		mockShoots := gardenerFake.Resource(gardener.ShootResource).Namespace(namespace)
 
@@ -201,7 +205,7 @@ func TestCleanerJob(t *testing.T) {
 
 		mockClient := fake.NewClientset(secret)
 
-		gardenerFake := gardener.NewDynamicFakeClient(credentialBinding, shoot)
+		gardenerFake := newFakeGardener(credentialBinding, shoot)
 		mockCredentialBindings := gardenerFake.Resource(gardener.CredentialsBindingResource).Namespace(namespace)
 		mockShoots := gardenerFake.Resource(gardener.ShootResource).Namespace(namespace)
 
@@ -228,6 +232,20 @@ type azureMockResourceCleaner struct {
 	error error
 }
 
-func (am *azureMockResourceCleaner) Do() error {
+func (am *azureMockResourceCleaner) Do(guard cloudprovider.Guard) error {
+	if err := guard.Check(); err != nil {
+		return err
+	}
 	return am.error
+}
+
+// newFakeGardener creates a fake Gardener client. Like the API server, it gives every object a UID,
+// because the cleaners need it to recognize the binding they started with.
+func newFakeGardener(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
+	for _, obj := range objects {
+		if u, ok := obj.(*unstructured.Unstructured); ok && u.GetUID() == "" {
+			u.SetUID(types.UID(u.GetKind() + "-" + u.GetName() + "-uid"))
+		}
+	}
+	return gardener.NewDynamicFakeClient(objects...)
 }

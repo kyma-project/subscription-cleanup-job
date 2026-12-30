@@ -61,7 +61,7 @@ func TestCredentialCleanerJob(t *testing.T) {
 
 		mockClient := fake.NewClientset(secret)
 
-		gardenerFake := gardener.NewDynamicFakeClient(credentialBinding)
+		gardenerFake := newFakeGardener(credentialBinding)
 		mockCredentialBindings := gardenerFake.Resource(gardener.CredentialsBindingResource).Namespace(namespace)
 		mockShoots := gardenerFake.Resource(gardener.ShootResource).Namespace(namespace)
 
@@ -136,7 +136,7 @@ func TestCredentialCleanerJob(t *testing.T) {
 
 		mockClient := fake.NewClientset(secret)
 
-		gardenerFake := gardener.NewDynamicFakeClient(credentialBinding, shoot)
+		gardenerFake := newFakeGardener(credentialBinding, shoot)
 		mockCredentialBindings := gardenerFake.Resource(gardener.CredentialsBindingResource).Namespace(namespace)
 		mockShoots := gardenerFake.Resource(gardener.ShootResource).Namespace(namespace)
 
@@ -211,7 +211,7 @@ func TestCredentialCleanerJob(t *testing.T) {
 
 		mockClient := fake.NewClientset(secret)
 
-		gardenerFake := gardener.NewDynamicFakeClient(secretBinding, shoot)
+		gardenerFake := newFakeGardener(secretBinding, shoot)
 		mockCredentialBindings := gardenerFake.Resource(gardener.SecretBindingResource).Namespace(namespace)
 		mockShoots := gardenerFake.Resource(gardener.ShootResource).Namespace(namespace)
 
@@ -322,7 +322,7 @@ func TestCredentialCleanerJob(t *testing.T) {
 		shoot.SetGroupVersionKind(shootGVK)
 		mockClient := fake.NewClientset(secret1, secret2)
 
-		gardenerFake := gardener.NewDynamicFakeClient(credentialBinding1, credentialBinding2, shoot)
+		gardenerFake := newFakeGardener(credentialBinding1, credentialBinding2, shoot)
 		mockCredentialBindings := gardenerFake.Resource(gardener.CredentialsBindingResource).Namespace(namespace)
 		mockShoots := gardenerFake.Resource(gardener.ShootResource).Namespace(namespace)
 
@@ -386,7 +386,7 @@ func TestCredentialCleanerJob(t *testing.T) {
 
 		mockClient := fake.NewClientset(secret)
 
-		gardenerFake := gardener.NewDynamicFakeClient(credentialBinding)
+		gardenerFake := newFakeGardener(credentialBinding)
 		mockCredentialBindings := gardenerFake.Resource(gardener.CredentialsBindingResource).Namespace(namespace)
 		mockShoots := gardenerFake.Resource(gardener.ShootResource).Namespace(namespace)
 
@@ -413,7 +413,7 @@ func TestCredentialCleanerJob(t *testing.T) {
 		//given
 		mockClient := fake.NewClientset()
 
-		gardenerFake := gardener.NewDynamicFakeClient()
+		gardenerFake := newFakeGardener()
 		mockCredentialBindings := gardenerFake.Resource(gardener.CredentialsBindingResource).Namespace(namespace)
 		mockShoots := gardenerFake.Resource(gardener.ShootResource).Namespace(namespace)
 
@@ -456,7 +456,7 @@ func TestCredentialCleanerJob(t *testing.T) {
 
 		mockClient := fake.NewClientset()
 
-		gardenerFake := gardener.NewDynamicFakeClient(credentialBinding)
+		gardenerFake := newFakeGardener(credentialBinding)
 		mockCredentialBindings := gardenerFake.Resource(gardener.CredentialsBindingResource).Namespace(namespace)
 		mockShoots := gardenerFake.Resource(gardener.ShootResource).Namespace(namespace)
 

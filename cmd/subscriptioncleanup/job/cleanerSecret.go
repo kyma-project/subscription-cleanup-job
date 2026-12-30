@@ -2,9 +2,9 @@ package job
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/kyma-project/kyma-environment-broker/common/gardener"
 	"github.com/kyma-project/subscription-cleanup-job/cmd/subscriptioncleanup/cloudprovider"
 	"github.com/kyma-project/subscription-cleanup-job/cmd/subscriptioncleanup/model"
 	"github.com/sirupsen/logrus"
@@ -54,23 +54,27 @@ func (p *secretBindingCleaner) Do() error {
 		return err
 	}
 	for _, secretBinding := range secretBindings {
-		canRelease, err := p.checkIfSecretCanBeReleased(secretBinding)
+		guard, err := newBindingGuard(p.context, p.secretBindingsClient, p.shootClient, secretBinding, "secretRef")
 		if err != nil {
-			logrus.Errorf("Failed to list shoots for '%s' secret binding: %s", secretBinding.GetName(), err.Error())
+			logrus.Errorf("Cannot protect '%s' secret binding during cleanup: %s", secretBinding.GetName(), err.Error())
 			continue
 		}
 
-		if !canRelease {
-			logrus.Warnf("Cannot release secret binding: %s. Still in use", secretBinding.GetName())
+		if err := guard.Verify(); err != nil {
+			if errors.Is(err, errBindingInUse) {
+				logrus.Warnf("Cannot release secret binding: %s. Still in use: %s", secretBinding.GetName(), err.Error())
+			} else {
+				logrus.Errorf("Failed to verify '%s' secret binding before cleanup: %s", secretBinding.GetName(), err.Error())
+			}
 			continue
 		}
 
-		err = p.releaseSecretBindingResources(secretBinding, p.market)
+		err = p.releaseSecretBindingResources(secretBinding, p.market, guard.Check)
 		if err != nil {
 			logrus.Errorf("Failed to release resources for '%s' secret binding: %s", secretBinding.GetName(), err.Error())
 			continue
 		}
-		err = p.returnSecretBindingToThePool(secretBinding)
+		err = guard.ReturnToPool()
 		if err != nil {
 			logrus.Errorf("Failed returning '%s' secret binding to the pool: %s", secretBinding.GetName(), err.Error())
 			continue
@@ -82,7 +86,7 @@ func (p *secretBindingCleaner) Do() error {
 	return nil
 }
 
-func (p *secretBindingCleaner) releaseSecretBindingResources(secretBinding unstructured.Unstructured, market model.Market) error {
+func (p *secretBindingCleaner) releaseSecretBindingResources(secretBinding unstructured.Unstructured, market model.Market, guard cloudprovider.Guard) error {
 	hyperscalerType, err := model.NewHyperscalerType(secretBinding.GetLabels()["hyperscalerType"])
 	if err != nil {
 		return fmt.Errorf("starting releasing resources: %w", err)
@@ -98,58 +102,17 @@ func (p *secretBindingCleaner) releaseSecretBindingResources(secretBinding unstr
 		return fmt.Errorf("initializing cloud provider cleaner: %w", err)
 	}
 
-	return cleaner.Do()
+	return cleaner.Do(guard)
 }
 
 func (p *secretBindingCleaner) getBoundSecret(sb unstructured.Unstructured) (*apiv1.Secret, error) {
 	return getSecretReferencedByBinding(p.context, p.kubernetesInterface, sb, "secretRef")
 }
 
-func (p *secretBindingCleaner) returnSecretBindingToThePool(secretBinding unstructured.Unstructured) error {
-	sb, err := p.secretBindingsClient.Get(p.context, secretBinding.GetName(), metav1.GetOptions{})
-	if err != nil {
-		return err
-	}
-
-	l := sb.GetLabels()
-	delete(l, "dirty")
-	delete(l, "tenantName")
-	sb.SetLabels(l)
-
-	_, err = p.secretBindingsClient.Update(p.context, sb, metav1.UpdateOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to return secret binding to the hyperscaler account pool: %w", err)
-	}
-
-	return nil
-}
-
 func (p *secretBindingCleaner) getSecretBindingsToRelease() ([]unstructured.Unstructured, error) {
 	labelSelector := fmt.Sprintf("dirty=true")
 
 	return getSecretBindings(p.context, p.secretBindingsClient, labelSelector)
-}
-
-// Checks if there are no clusters tied to the secret binding
-func (p *secretBindingCleaner) checkIfSecretCanBeReleased(binding unstructured.Unstructured) (bool, error) {
-	list, err := p.shootClient.List(p.context, metav1.ListOptions{})
-	if err != nil {
-		return false, fmt.Errorf("failed to list shoots: %w", err)
-	}
-
-	for _, sh := range list.Items {
-		shoot := gardener.Shoot{
-			Unstructured: sh,
-		}
-		// Adding additional safety check similar to the one done in https://github.com/kyma-project/kyma-environment-broker/pull/2753
-		// We can get rid of logic related to secret bindings after we fully switch to credential bindings
-		if shoot.GetSpecSecretBindingName() == binding.GetName() ||
-			shoot.GetSpecCredentialsBindingName() == binding.GetName() {
-			return false, nil
-		}
-	}
-
-	return true, nil
 }
 
 func getSecretBindings(ctx context.Context, secretBindingsClient dynamic.ResourceInterface, labelSelector string) ([]unstructured.Unstructured, error) {
