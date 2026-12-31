@@ -229,7 +229,7 @@ func TestReturnToPoolPatchIsBoundToTheCleanedObject(t *testing.T) {
 	require.NoError(t, err)
 
 	//when the patch is applied directly, as if the replacement appeared right after the last check
-	patch, err := guard.returnToPoolPatch()
+	patch, err := guard.returnToPoolPatch(map[string]string{"tenantName": "tenant1", "hyperscalerType": "azure", "dirty": "true"})
 	require.NoError(t, err)
 	_, err = f.bindings.Patch(context.Background(), "binding1", types.JSONPatchType, patch, metav1.PatchOptions{})
 
@@ -323,4 +323,79 @@ func TestBindingGuardThrottlesVerification(t *testing.T) {
 
 	//then it verifies again
 	assert.Equal(t, 2, shootLists())
+}
+
+// racingBindings runs a hook right before the pool-return patch reaches the API server, i.e. after the
+// guard's final verification, to act out a concurrent change.
+type racingBindings struct {
+	dynamic.ResourceInterface
+	beforePatch func()
+}
+
+func (r racingBindings) Patch(ctx context.Context, name string, pt types.PatchType, data []byte, opts metav1.PatchOptions, subresources ...string) (*unstructured.Unstructured, error) {
+	r.beforePatch()
+	return r.ResourceInterface.Patch(ctx, name, pt, data, opts, subresources...)
+}
+
+// setLabels replaces the labels of the fixture's binding and returns the updated object.
+func (f *guardFixture) setLabels(t *testing.T, labels map[string]string) *unstructured.Unstructured {
+	t.Helper()
+	current, err := f.bindings.Get(context.Background(), "binding1", metav1.GetOptions{})
+	require.NoError(t, err)
+	current.SetLabels(labels)
+	updated, err := f.bindings.Update(context.Background(), current, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	return updated
+}
+
+func TestReturnToPoolWithoutTenantLabel(t *testing.T) {
+	t.Run("removes an empty tenantName label as well", func(t *testing.T) {
+		//given a dirty binding whose tenantName label exists but is empty
+		f := newGuardFixture(t, false)
+		binding := f.setLabels(t, map[string]string{"dirty": "true", "tenantName": "", "hyperscalerType": "azure"})
+		guard, err := newBindingGuard(context.Background(), f.bindings, f.shoots, *binding, f.refField)
+		require.NoError(t, err)
+
+		//when
+		require.NoError(t, guard.ReturnToPool())
+
+		//then KEB claims only bindings without a tenantName label, so the empty label must go
+		assert.Equal(t, map[string]string{"hyperscalerType": "azure"}, f.labels(t))
+	})
+
+	t.Run("is rejected when a tenant is assigned after the final verification", func(t *testing.T) {
+		//given a dirty binding without any tenantName label
+		f := newGuardFixture(t, false)
+		binding := f.setLabels(t, map[string]string{"dirty": "true", "hyperscalerType": "azure"})
+		guard, err := newBindingGuard(context.Background(), f.bindings, f.shoots, *binding, f.refField)
+		require.NoError(t, err)
+		guard.bindingsClient = racingBindings{ResourceInterface: f.bindings, beforePatch: func() {
+			f.setLabels(t, map[string]string{"dirty": "true", "hyperscalerType": "azure", "tenantName": "tenant9"})
+		}}
+
+		//when
+		err = guard.ReturnToPool()
+
+		//then the binding now belongs to somebody else and must not be released
+		require.Error(t, err)
+		assert.Equal(t, "true", f.labels(t)["dirty"])
+		assert.Equal(t, "tenant9", f.labels(t)["tenantName"])
+	})
+
+	t.Run("is rejected when the tenant changes after the final verification", func(t *testing.T) {
+		//given
+		f := newGuardFixture(t, false)
+		guard, err := newBindingGuard(context.Background(), f.bindings, f.shoots, *f.binding, f.refField)
+		require.NoError(t, err)
+		guard.bindingsClient = racingBindings{ResourceInterface: f.bindings, beforePatch: func() {
+			f.setLabels(t, map[string]string{"dirty": "true", "hyperscalerType": "azure", "tenantName": "tenant9"})
+		}}
+
+		//when
+		err = guard.ReturnToPool()
+
+		//then
+		require.Error(t, err)
+		assert.Equal(t, "tenant9", f.labels(t)["tenantName"])
+	})
 }

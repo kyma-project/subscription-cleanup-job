@@ -86,29 +86,39 @@ func newBindingGuard(ctx context.Context, bindingsClient, shootClient dynamic.Re
 // Verify checks that the cleanup may still proceed: the binding must be the same dirty object as at
 // the start and no Shoot may use it. It always talks to the API server.
 func (g *bindingGuard) Verify() error {
+	_, err := g.verify()
+	return err
+}
+
+// verify is Verify, additionally returning the binding it has verified.
+func (g *bindingGuard) verify() (*unstructured.Unstructured, error) {
 	current, err := g.bindingsClient.Get(g.ctx, g.name, metav1.GetOptions{})
 	if err != nil {
-		return fmt.Errorf("getting binding '%s': %w", g.name, err)
+		return nil, fmt.Errorf("getting binding '%s': %w", g.name, err)
 	}
 	if current.GetUID() != g.uid {
-		return fmt.Errorf("%w: '%s' was replaced (uid %s, expected %s)", errBindingChanged, g.name, current.GetUID(), g.uid)
+		return nil, fmt.Errorf("%w: '%s' was replaced (uid %s, expected %s)", errBindingChanged, g.name, current.GetUID(), g.uid)
 	}
 	labels := current.GetLabels()
 	if labels[dirtyLabel] != "true" {
-		return fmt.Errorf("%w: '%s' is not dirty any more", errBindingChanged, g.name)
+		return nil, fmt.Errorf("%w: '%s' is not dirty any more", errBindingChanged, g.name)
 	}
 	if labels[tenantNameLabel] != g.tenant {
-		return fmt.Errorf("%w: '%s' tenant changed from '%s' to '%s'", errBindingChanged, g.name, g.tenant, labels[tenantNameLabel])
+		return nil, fmt.Errorf("%w: '%s' tenant changed from '%s' to '%s'", errBindingChanged, g.name, g.tenant, labels[tenantNameLabel])
 	}
 	ref, _, err := unstructured.NestedStringMap(current.Object, g.refField)
 	if err != nil {
-		return fmt.Errorf("reading %s of binding '%s': %w", g.refField, g.name, err)
+		return nil, fmt.Errorf("reading %s of binding '%s': %w", g.refField, g.name, err)
 	}
 	if !maps.Equal(ref, g.ref) {
-		return fmt.Errorf("%w: %s of '%s' changed", errBindingChanged, g.refField, g.name)
+		return nil, fmt.Errorf("%w: %s of '%s' changed", errBindingChanged, g.refField, g.name)
 	}
 
-	return g.ensureNotUsedByShoot()
+	if err := g.ensureNotUsedByShoot(); err != nil {
+		return nil, err
+	}
+
+	return current, nil
 }
 
 // Check is the cloudprovider.Guard handed to the cloud cleaners. It verifies at most once per interval.
@@ -146,16 +156,21 @@ func (g *bindingGuard) ensureNotUsedByShoot() error {
 
 // ReturnToPool makes the binding available for a new tenant by removing the dirty and tenantName
 // labels. It verifies the binding one last time and then applies a JSON patch whose test operations
-// make the API server reject the change unless the object still is the one that was cleaned
-// (same UID, still dirty, same tenant). A name-only Get+Update could not do that: after the binding is
-// re-created under the same name, Get returns the replacement together with its fresh resourceVersion,
-// so the Update would succeed and release a binding that was never cleaned.
+// make the API server reject the change unless the object still is the one that was just verified:
+// same UID and exactly the same labels. Testing the whole label set (and not only dirty and
+// tenantName) also covers a binding without a tenantName label, where a missing label cannot be
+// tested directly, and a tenantName that is present but empty.
+//
+// A name-only Get+Update could not do that: after the binding is re-created under the same name, Get
+// returns the replacement together with its fresh resourceVersion, so the Update would succeed and
+// release a binding that was never cleaned.
 func (g *bindingGuard) ReturnToPool() error {
-	if err := g.Verify(); err != nil {
+	verified, err := g.verify()
+	if err != nil {
 		return fmt.Errorf("binding '%s' not returned to the pool: %w", g.name, err)
 	}
 
-	patch, err := g.returnToPoolPatch()
+	patch, err := g.returnToPoolPatch(verified.GetLabels())
 	if err != nil {
 		return err
 	}
@@ -166,7 +181,8 @@ func (g *bindingGuard) ReturnToPool() error {
 	return nil
 }
 
-func (g *bindingGuard) returnToPoolPatch() ([]byte, error) {
+// returnToPoolPatch builds the patch for a binding that currently has the given labels.
+func (g *bindingGuard) returnToPoolPatch(labels map[string]string) ([]byte, error) {
 	type op struct {
 		Op    string `json:"op"`
 		Path  string `json:"path"`
@@ -175,13 +191,10 @@ func (g *bindingGuard) returnToPoolPatch() ([]byte, error) {
 
 	ops := []op{
 		{Op: "test", Path: "/metadata/uid", Value: string(g.uid)},
-		{Op: "test", Path: "/metadata/labels/" + dirtyLabel, Value: "true"},
+		{Op: "test", Path: "/metadata/labels", Value: labels},
+		{Op: "remove", Path: "/metadata/labels/" + dirtyLabel},
 	}
-	if g.tenant != "" {
-		ops = append(ops, op{Op: "test", Path: "/metadata/labels/" + tenantNameLabel, Value: g.tenant})
-	}
-	ops = append(ops, op{Op: "remove", Path: "/metadata/labels/" + dirtyLabel})
-	if g.tenant != "" {
+	if _, present := labels[tenantNameLabel]; present {
 		ops = append(ops, op{Op: "remove", Path: "/metadata/labels/" + tenantNameLabel})
 	}
 
