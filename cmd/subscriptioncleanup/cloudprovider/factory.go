@@ -1,6 +1,7 @@
 package cloudprovider
 
 import (
+	"errors"
 	"fmt"
 	"github.com/kyma-project/subscription-cleanup-job/cmd/subscriptioncleanup/model"
 )
@@ -27,6 +28,10 @@ type ProviderFactory interface {
 	New(hyperscalerType model.HyperscalerType, secretData map[string][]byte, market model.Market) (ResourceCleaner, error)
 }
 
+// ErrCleanupNotImplemented is returned for hyperscalers SCJ has no cleaner for. Reporting success
+// instead would return an account with leftover resources to the pool and hand it to another tenant.
+var ErrCleanupNotImplemented = errors.New("cleanup is not implemented")
+
 type providerFactory struct{}
 
 func NewProviderFactory() ProviderFactory {
@@ -35,10 +40,8 @@ func NewProviderFactory() ProviderFactory {
 
 func (pf *providerFactory) New(hyperscalerType model.HyperscalerType, secretData map[string][]byte, market model.Market) (ResourceCleaner, error) {
 	switch hyperscalerType {
-	case model.GCP:
-		{
-			return NewGCPeResourcesCleaner(secretData), nil
-		}
+	case model.GCP, model.Alicloud:
+		return nil, fmt.Errorf("%w for hyperscaler type '%s', the binding stays dirty", ErrCleanupNotImplemented, hyperscalerType)
 	case model.Azure:
 		{
 			return NewAzureResourcesCleaner(secretData, market)
@@ -46,10 +49,6 @@ func (pf *providerFactory) New(hyperscalerType model.HyperscalerType, secretData
 	case model.AWS:
 		{
 			return NewAwsResourcesCleaner(secretData, market)
-		}
-	case model.Alicloud:
-		{
-			return NewAliCloudResourcesCleaner(secretData), nil
 		}
 	default:
 		return nil, fmt.Errorf("unknown hyperscaler type")

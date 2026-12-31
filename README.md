@@ -32,6 +32,16 @@ The cleanup is not atomic, so SCJ protects the binding while it works. It rememb
 
 Checks are repeated at most every 5 seconds. If a check fails, SCJ stops, logs the reason, and leaves the binding `dirty=true` for the next run. After a successful cleanup, SCJ removes the `dirty` and `tenantName` labels with a JSON patch that the API server applies only if the binding still is the cleaned object, so a binding re-created under the same name is never released by mistake. This requires the `patch` permission on `secretbindings`/`credentialsbindings` in the project namespace.
 
+## Supported hyperscalers
+
+| Hyperscaler | Cleanup |
+|---|---|
+| Azure | Deletes all resource groups of the subscription. If any deletion fails, the job reports the error and the binding stays `dirty=true`. |
+| AWS | Deletes unattached EBS volumes in the configured regions. |
+| GCP, AliCloud | Not implemented. SCJ fails and the binding stays `dirty=true` instead of returning an uncleaned account to the pool. These bindings have to be cleaned and released manually until a cleaner exists. |
+
+A binding that SCJ cannot clean is logged as an error on every run and is not offered to new tenants.
+
 > [!CAUTION]
 > SCJ removes all resources associated with the secret bindings.
 > This causes breaking any existing shoots associated with the subscription.

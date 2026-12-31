@@ -2,6 +2,7 @@ package cloudprovider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
@@ -16,6 +17,48 @@ import (
 
 type azureResourceCleaner struct {
 	azureClient *armresources.ResourceGroupsClient
+	api         resourceGroupsAPI
+}
+
+// resourceGroupsAPI is the part of the Azure resource group API the cleaner uses. It exists so the
+// deletion and error handling logic can be tested without Azure.
+type resourceGroupsAPI interface {
+	// list returns the names of all resource groups of the subscription.
+	list(ctx context.Context) ([]string, error)
+	// delete deletes the resource group and waits until it is gone.
+	delete(ctx context.Context, name string) error
+}
+
+type armResourceGroups struct {
+	client *armresources.ResourceGroupsClient
+}
+
+func (a armResourceGroups) list(ctx context.Context) ([]string, error) {
+	var names []string
+	pager := a.client.NewListPager(nil)
+	for pager.More() {
+		page, err := pager.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, resourceGroup := range page.Value {
+			if resourceGroup.Name != nil {
+				names = append(names, *resourceGroup.Name)
+			}
+		}
+	}
+	return names, nil
+}
+
+func (a armResourceGroups) delete(ctx context.Context, name string) error {
+	future, err := a.client.BeginDelete(ctx, name, nil)
+	if err != nil {
+		return fmt.Errorf("failed to init deletion: %w", err)
+	}
+	if _, err = future.PollUntilDone(ctx, nil); err != nil {
+		return fmt.Errorf("failed to remove: %w", err)
+	}
+	return nil
 }
 
 type config struct {
@@ -38,37 +81,36 @@ func NewAzureResourcesCleaner(secretData map[string][]byte, market model.Market)
 
 	return &azureResourceCleaner{
 		azureClient: azureClient,
+		api:         armResourceGroups{client: azureClient},
 	}, nil
 }
 
+// Do deletes every resource group of the subscription. A failure does not stop the cleanup of the
+// other resource groups, but all failures are returned, so the caller never treats a subscription
+// that still contains resources as clean.
 func (ac azureResourceCleaner) Do(guard Guard) error {
 	ctx := context.Background()
-	pager := ac.azureClient.NewListPager(nil)
 
-	for pager.More() {
-		nextResult, err := pager.NextPage(ctx)
-		if err != nil {
-			return err
+	names, err := ac.api.list(ctx)
+	if err != nil {
+		return fmt.Errorf("listing resource groups: %w", err)
+	}
+
+	var errs []error
+	for _, name := range names {
+		if err := guard.Check(); err != nil {
+			return errors.Join(append(errs, fmt.Errorf("stopped before deleting resource group '%s': %w", name, err))...)
 		}
 
-		for _, resourceGroup := range nextResult.Value {
-			if resourceGroup.Name != nil {
-				if err := guard.Check(); err != nil {
-					return fmt.Errorf("stopped before deleting resource group '%s': %w", *resourceGroup.Name, err)
-				}
-				log.Infof("Deleting resource group '%s'", *resourceGroup.Name)
-				future, err := ac.azureClient.BeginDelete(ctx, *resourceGroup.Name, nil)
-				if err != nil {
-					log.Errorf("failed to init resource group '%s' deletion", *resourceGroup.Name)
-					continue
-				}
-
-				_, err = future.PollUntilDone(ctx, nil)
-				if err != nil {
-					log.Errorf("failed to remove resource group '%s', %s: ", *resourceGroup.Name, err.Error())
-				}
-			}
+		log.Infof("Deleting resource group '%s'", name)
+		if err := ac.api.delete(ctx, name); err != nil {
+			log.Errorf("resource group '%s': %s", name, err.Error())
+			errs = append(errs, fmt.Errorf("resource group '%s': %w", name, err))
 		}
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("azure cleanup incomplete, %d of %d resource groups not deleted: %w", len(errs), len(names), errors.Join(errs...))
 	}
 
 	log.Info("Azure resources cleanup finished successfully!")
