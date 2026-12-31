@@ -41,7 +41,7 @@ func NewAzureResourcesCleaner(secretData map[string][]byte, market model.Market)
 	}, nil
 }
 
-func (ac azureResourceCleaner) Do() error {
+func (ac azureResourceCleaner) Do(guard Guard) error {
 	ctx := context.Background()
 	pager := ac.azureClient.NewListPager(nil)
 
@@ -53,6 +53,9 @@ func (ac azureResourceCleaner) Do() error {
 
 		for _, resourceGroup := range nextResult.Value {
 			if resourceGroup.Name != nil {
+				if err := guard.Check(); err != nil {
+					return fmt.Errorf("stopped before deleting resource group '%s': %w", *resourceGroup.Name, err)
+				}
 				log.Infof("Deleting resource group '%s'", *resourceGroup.Name)
 				future, err := ac.azureClient.BeginDelete(ctx, *resourceGroup.Name, nil)
 				if err != nil {

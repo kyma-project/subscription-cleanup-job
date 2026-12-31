@@ -7,6 +7,6 @@ func NewGCPeResourcesCleaner(secretData map[string][]byte) ResourceCleaner {
 	return &gcpResourceCleaner{}
 }
 
-func (rc gcpResourceCleaner) Do() error {
+func (rc gcpResourceCleaner) Do(_ Guard) error {
 	return nil
 }

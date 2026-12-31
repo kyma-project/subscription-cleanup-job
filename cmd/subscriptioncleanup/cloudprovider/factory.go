@@ -5,8 +5,21 @@ import (
 	"github.com/kyma-project/subscription-cleanup-job/cmd/subscriptioncleanup/model"
 )
 
+// Guard is invoked by a ResourceCleaner right before every destructive step. A non-nil error means
+// the account must not be touched any more (for example a Shoot started using the binding or the
+// binding was replaced meanwhile) and the cleaner has to stop and return that error.
+type Guard func() error
+
+// Check runs the guard; a nil guard allows everything.
+func (g Guard) Check() error {
+	if g == nil {
+		return nil
+	}
+	return g()
+}
+
 type ResourceCleaner interface {
-	Do() error
+	Do(guard Guard) error
 }
 
 //go:generate mockery --name=ProviderFactory

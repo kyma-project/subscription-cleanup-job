@@ -36,20 +36,23 @@ func NewAwsResourcesCleaner(secretData map[string][]byte, market model.Market) (
 	}, nil
 }
 
-func (ac awsResourceCleaner) Do() error {
+func (ac awsResourceCleaner) Do(guard Guard) error {
 	allRegions, err := ac.getAllRegions()
 	if err != nil {
 		return err
 	}
 
 	for _, region := range allRegions {
+		if err := guard.Check(); err != nil {
+			return fmt.Errorf("stopped before cleaning region %v: %w", region, err)
+		}
 		logrus.Printf("Switching to region %v", region)
 		ec2Client, err := ac.newAwsEC2Client(ac.credentials, region)
 		if err != nil {
 			return err
 		}
 
-		err = ac.deleteVolumes(ec2Client)
+		err = ac.deleteVolumes(ec2Client, guard)
 		if err != nil {
 			return err
 		}
@@ -58,7 +61,7 @@ func (ac awsResourceCleaner) Do() error {
 	return nil
 }
 
-func (ac awsResourceCleaner) deleteVolumes(ec2Client *ec2.Client) error {
+func (ac awsResourceCleaner) deleteVolumes(ec2Client *ec2.Client, guard Guard) error {
 	volumes, err := ec2Client.DescribeVolumes(context.TODO(), &ec2.DescribeVolumesInput{})
 	if err != nil {
 		return err
@@ -72,6 +75,9 @@ func (ac awsResourceCleaner) deleteVolumes(ec2Client *ec2.Client) error {
 
 	var errs []error
 	for _, volume := range volumes.Volumes {
+		if err := guard.Check(); err != nil {
+			return errors.Join(append(errs, fmt.Errorf("stopped before deleting volume %v: %w", *volume.VolumeId, err))...)
+		}
 		logrus.Printf("Deleting volume with id %v", *volume.VolumeId)
 		_, err := ec2Client.DeleteVolume(context.TODO(), &ec2.DeleteVolumeInput{
 			VolumeId: volume.VolumeId,

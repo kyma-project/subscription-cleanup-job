@@ -2,9 +2,9 @@ package job
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/kyma-project/kyma-environment-broker/common/gardener"
 	"github.com/kyma-project/subscription-cleanup-job/cmd/subscriptioncleanup/cloudprovider"
 	"github.com/kyma-project/subscription-cleanup-job/cmd/subscriptioncleanup/model"
 	"github.com/sirupsen/logrus"
@@ -48,23 +48,27 @@ func (p *credentialCleaner) Do() error {
 		return err
 	}
 	for _, credentialBinding := range credentialBindings {
-		canRelease, err := p.checkIfCredentialCanBeReleased(credentialBinding)
+		guard, err := newBindingGuard(p.context, p.credentialBindingsClient, p.shootClient, credentialBinding, "credentialsRef")
 		if err != nil {
-			logrus.Errorf("Failed to list shoots for '%s' credential binding: %s", credentialBinding.GetName(), err.Error())
+			logrus.Errorf("Cannot protect '%s' credential binding during cleanup: %s", credentialBinding.GetName(), err.Error())
 			continue
 		}
 
-		if !canRelease {
-			logrus.Infof("Credential binding '%s' cannot be released yet", credentialBinding.GetName())
+		if err := guard.Verify(); err != nil {
+			if errors.Is(err, errBindingInUse) {
+				logrus.Infof("Credential binding '%s' cannot be released yet: %s", credentialBinding.GetName(), err.Error())
+			} else {
+				logrus.Errorf("Failed to verify '%s' credential binding before cleanup: %s", credentialBinding.GetName(), err.Error())
+			}
 			continue
 		}
 
-		err = p.releaseCredentialBindingResources(credentialBinding, p.market)
+		err = p.releaseCredentialBindingResources(credentialBinding, p.market, guard.Check)
 		if err != nil {
 			logrus.Errorf("Failed to release resources for '%s' credential binding: %s", credentialBinding.GetName(), err.Error())
 			continue
 		}
-		err = p.returnCredentialBindingToThePool(credentialBinding.GetName())
+		err = guard.ReturnToPool()
 		if err != nil {
 			logrus.Errorf("Failed returning '%s' credential binding to the pool: %s", credentialBinding.GetName(), err.Error())
 			continue
@@ -93,28 +97,7 @@ func getCredentialBindings(ctx context.Context, credentialBindingsClient dynamic
 	return credentials.Items, nil
 }
 
-func (p *credentialCleaner) checkIfCredentialCanBeReleased(binding unstructured.Unstructured) (bool, error) {
-	list, err := p.shootClient.List(p.context, metav1.ListOptions{})
-	if err != nil {
-		return false, fmt.Errorf("failed to list shoots: %w", err)
-	}
-
-	for _, sh := range list.Items {
-		shoot := gardener.Shoot{
-			Unstructured: sh,
-		}
-		// Adding additional safety check similar to the one done in https://github.com/kyma-project/kyma-environment-broker/pull/2753
-		// We can get rid of logic related to secret bindings after we fully switch to credential bindings
-		if shoot.GetSpecCredentialsBindingName() == binding.GetName() ||
-			shoot.GetSpecSecretBindingName() == binding.GetName() {
-			return false, nil
-		}
-	}
-
-	return true, nil
-}
-
-func (p *credentialCleaner) releaseCredentialBindingResources(credentialBinding unstructured.Unstructured, market model.Market) error {
+func (p *credentialCleaner) releaseCredentialBindingResources(credentialBinding unstructured.Unstructured, market model.Market, guard cloudprovider.Guard) error {
 	providerType, ok, err := unstructured.NestedString(credentialBinding.Object, "provider", "type")
 	if err != nil || !ok {
 		return fmt.Errorf("provider.type field not found or invalid")
@@ -135,28 +118,9 @@ func (p *credentialCleaner) releaseCredentialBindingResources(credentialBinding 
 		return fmt.Errorf("initializing cloud provider cleaner: %w", err)
 	}
 
-	return cleaner.Do()
+	return cleaner.Do(guard)
 }
 
 func (p *credentialCleaner) getBoundSecret(binding unstructured.Unstructured) (*apiv1.Secret, error) {
 	return getSecretReferencedByBinding(p.context, p.kubernetesInterface, binding, "credentialsRef")
-}
-
-func (p *credentialCleaner) returnCredentialBindingToThePool(credentialBindingName string) error {
-	cb, err := p.credentialBindingsClient.Get(p.context, credentialBindingName, metav1.GetOptions{})
-	if err != nil {
-		return err
-	}
-
-	labels := cb.GetLabels()
-	delete(labels, "dirty")
-	delete(labels, "tenantName")
-	cb.SetLabels(labels)
-
-	_, err = p.credentialBindingsClient.Update(p.context, cb, metav1.UpdateOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to return credential binding to the hyperscaler account pool: %w", err)
-	}
-
-	return nil
 }

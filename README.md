@@ -26,6 +26,12 @@ If `hyperscalerType` is not set, the Secret is logged and ignored.
 If `dirty=true` is not set, the Secret is ignored.
 If there are shoots assigned to the secret bindings, the Secret is logged and ignored.
 
+The cleanup is not atomic, so SCJ protects the binding while it works. It remembers the binding it started with (UID, `tenantName`, and `secretRef`/`credentialsRef`) and, before every destructive step (each Azure resource group, each AWS region and volume), checks again that:
+- the binding still exists with the same UID, is still `dirty=true`, and still has the same `tenantName` and reference,
+- no shoot uses the binding.
+
+Checks are repeated at most every 5 seconds. If a check fails, SCJ stops, logs the reason, and leaves the binding `dirty=true` for the next run. After a successful cleanup, SCJ removes the `dirty` and `tenantName` labels with a JSON patch that the API server applies only if the binding still is the cleaned object, so a binding re-created under the same name is never released by mistake. This requires the `patch` permission on `secretbindings`/`credentialsbindings` in the project namespace.
+
 > [!CAUTION]
 > SCJ removes all resources associated with the secret bindings.
 > This causes breaking any existing shoots associated with the subscription.

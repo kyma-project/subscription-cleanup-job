@@ -7,6 +7,6 @@ func NewAliCloudResourcesCleaner(secretData map[string][]byte) ResourceCleaner {
 	return &alicloudResourceCleaner{}
 }
 
-func (rc alicloudResourceCleaner) Do() error {
+func (rc alicloudResourceCleaner) Do(_ Guard) error {
 	return nil
 }
